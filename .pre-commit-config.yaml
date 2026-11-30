@@ -1,0 +1,6 @@
+# Lance ruff avant chaque commit, dans la même version que la CI (requirements-dev.txt).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.7.4
+    hooks:
+      - id: ruff

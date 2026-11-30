@@ -10,6 +10,7 @@ API de gestion de tâches utilisée comme fil rouge du module **CI/CD – M1** (
 python -m venv .venv
 source .venv/bin/activate        # Windows : .venv\Scripts\activate
 pip install -r requirements-dev.txt
+pre-commit install               # lance ruff avant chaque commit
 pytest                           # tests
 ruff check .                     # analyse de style
 python wsgi.py                   # API sur http://localhost:8000

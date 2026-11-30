@@ -1,0 +1,63 @@
+# Équivalent GitLab CI de .github/workflows/ci.yml (bonus TP Jour 1).
+# Lint (ruff) puis tests en matrice Python 3.11 / 3.12, rapport JUnit,
+# cache pip et annulation des pipelines obsolètes.
+
+stages:
+  - lint
+  - test
+
+# Équivalent de "on: push (main) / pull_request (main)" :
+# pipeline sur les merge requests et sur la branche par défaut uniquement.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  # Équivalent de "concurrency: cancel-in-progress" : un nouveau commit
+  # annule les jobs interruptibles du pipeline précédent sur la même ref.
+  auto_cancel:
+    on_new_commit: interruptible
+
+default:
+  interruptible: true
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+# Gabarit commun (équivalent de setup-python + cache: pip + pip install).
+.python:
+  image: python:${PYTHON_VERSION}-slim
+  cache:
+    key:
+      prefix: pip-py${PYTHON_VERSION}
+      files:
+        - requirements-dev.txt
+    paths:
+      - .cache/pip
+  before_script:
+    - pip install -r requirements-dev.txt
+
+lint:
+  extends: .python
+  stage: lint
+  variables:
+    PYTHON_VERSION: "3.12"
+  script:
+    - ruff check .
+
+test:
+  extends: .python
+  stage: test
+  needs: [lint]
+  parallel:
+    matrix:
+      - PYTHON_VERSION: ["3.11", "3.12"]
+  script:
+    - pytest --junitxml=rapport-tests.xml
+  # Équivalent de upload-artifact + if: always() ; le rapport JUnit est
+  # en plus interprété par GitLab et affiché dans l'onglet Tests de la MR.
+  artifacts:
+    when: always
+    paths:
+      - rapport-tests.xml
+    reports:
+      junit: rapport-tests.xml

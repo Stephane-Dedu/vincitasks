@@ -45,7 +45,7 @@ PR [#2](https://github.com/Stephane-Dedu/vincitasks/pull/2), en Conventional Com
 - `test: ajout des tests du champ priorite` : priorité par défaut, priorité invalide refusée (400), priorité valide
 - `docs: documentation du champ priority dans le README`
 
-Revue : PR approuvée par `itsaam` [à compléter : commentaire laissé par le relecteur]
+Revue : la PR a été relue et approuvée par `itsaam`, qui a laissé le commentaire « good ! ». Comme je suis seul sur le dépôt, son approbation ne compte pas dans les règles (0 approbation obligatoire), mais elle tient lieu de relecture par un pair, comme le prévoit le sujet.
 
 ### Premier pipeline CI (TP 1B)
 

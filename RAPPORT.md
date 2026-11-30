@@ -144,7 +144,9 @@ La règle « branche à jour » s'est aussi appliquée en conditions réelles : 
 
 ![PR avec le test cassé](docs/captures/etape12-pr-test-casse.png)
 
-[à compléter : capture du bouton Merge grisé sur la PR #7]
+Côté interface, le bouton **Merge pull request** est grisé avec le message « Merging is blocked due to failing merge requirements », et les trois checks sont marqués *Required* :
+
+![Bouton Merge grisé sur la PR #7](docs/captures/etape12-bouton-merge-grise.png)
 
 **Étape 13 – badge et annulation des exécutions obsolètes**
 

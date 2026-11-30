@@ -36,3 +36,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - run: pytest --junitxml=rapport-tests.xml
+      - name: Archiver le rapport JUnit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-tests-python-${{ matrix.python-version }}
+          path: rapport-tests.xml

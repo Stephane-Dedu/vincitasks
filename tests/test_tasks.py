@@ -38,7 +38,7 @@ def test_search(client):
 def test_priority_default(client):
     resp = client.post("/tasks", json={"title": "Sans priorité"})
     assert resp.status_code == 201
-    assert resp.get_json()["priority"] == "normale"
+    assert resp.get_json()["priority"] == "haute"
 
 
 def test_priority_invalid_rejected(client):

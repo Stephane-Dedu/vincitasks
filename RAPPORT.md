@@ -21,8 +21,10 @@ Ensuite, `main` est protégée par un ruleset « Protection de main » (cible : 
 | Require review from Code Owners | désactivé | étant le seul code owner, cette règle bloquerait toutes mes PR puisque je ne peux pas m'approuver moi-même ; elle est à activer dès qu'on travaille en binôme. |
 | Require conversation resolution before merging | activé | on ne peut pas fusionner en laissant un commentaire de revue sans réponse. |
 | Bypass list | vide | personne, pas même moi en tant qu'admin, ne peut contourner les règles (sinon la protection ne vaut pas grand-chose). |
+| Require status checks to pass : `Lint (ruff)`, `Tests (Python 3.11)`, `Tests (Python 3.12)` | activé (TP 1C) | une PR dont le lint ou les tests échouent, sur l'une ou l'autre version de Python, ne peut plus être fusionnée : la CI devient un contrôle obligatoire et plus seulement une indication. |
+| Require branches to be up to date before merging | activé (TP 1C) | les checks doivent avoir tourné sur une branche à jour avec `main`, sinon deux PR vertes chacune de leur côté peuvent casser `main` une fois combinées. |
 
-Configuration vérifiée via l'API GitHub :
+Configuration vérifiée via l'API GitHub (état au TP 1A, les checks obligatoires sont ajoutés à l'étape 12) :
 
 ![Ruleset « Protection de main »](docs/captures/etape3-ruleset-main.png)
 
@@ -90,10 +92,76 @@ Petite observation au passage : la CI a lancé 9 tests alors que ma branche n'en
 
 J'ai donc su en une trentaine de secondes que mon commit cassait un test. Cette durée est importante pour l'équipe car c'est la boucle de feedback : tant qu'elle est courte, le développeur est encore dans son contexte et corrige tout de suite, pour presque rien. Si le pipeline mettait 20 minutes, on passerait à autre chose entre-temps, on regrouperait plusieurs changements par push (et il deviendrait plus dur de savoir lequel casse), voire on serait tenté de fusionner sans attendre le résultat. Avec un seul petit job aujourd'hui le délai est excellent, mais il va grandir avec les tests et la matrice : d'où l'intérêt du cache et de l'annulation des runs obsolètes au TP 1C.
 
+### Industrialisation du pipeline (TP 1C)
+
+**Étape 10 – deux jobs, une matrice et un artefact**
+
+Le workflow (PR [#6](https://github.com/Stephane-Dedu/vincitasks/pull/6)) contient maintenant deux jobs :
+
+- `Lint (ruff)` tourne en premier, car c'est le contrôle le moins cher : si le code ne passe même pas le lint, inutile de mobiliser deux runners pour les tests.
+- `Tests (Python ${{ matrix.python-version }})` dépend du lint (`needs: lint`) et tourne en matrice sur 3.11 et 3.12. Le projet cible 3.11 (`target-version = "py311"` dans `ruff.toml`) alors que la CI ne testait jusque-là que la 3.12. J'ai mis `fail-fast: false` pour voir le résultat de chaque version, même si l'autre échoue.
+- le rapport JUnit est archivé avec `actions/upload-artifact@v4` et `if: always()`, donc il est publié même quand les tests échouent, c'est-à-dire quand on en a le plus besoin. Il y a un artefact par version de Python (`rapport-tests-python-3.11` / `3.12`) car la v4 refuse deux artefacts du même nom dans un run.
+
+![Lint puis matrice de tests, et les deux artefacts JUnit](docs/captures/etape10-jobs-matrice-artefacts.png)
+
+**Étape 11 – cache pip : sans cache, premier passage, second passage**
+
+J'ai mesuré la durée de `pip install` à la milliseconde près, à partir des horodatages des logs, dans les trois jobs. Le run sans cache et le second passage ont chacun été lancés deux fois, car les runners partagés de GitHub sont assez bruités :
+
+| Job | Sans cache (run 1 / run 2) | Cache, premier passage | Cache, second passage (run 1 / run 2) |
+|---|---|---|---|
+| `Lint (ruff)` (3.12) | 3,95 s / 7,49 s | 4,33 s (cache vide, sauvegardé à la fin) | 2,74 s / 3,45 s |
+| `Tests (Python 3.11)` | 7,58 s / 2,99 s | 3,83 s (cache vide, sauvegardé à la fin) | 2,12 s / 2,47 s |
+| `Tests (Python 3.12)` | 3,33 s / 4,04 s | 3,54 s (cache déjà restauré, voir plus bas) | 2,11 s / 2,61 s |
+| **Médiane** | **4,0 s** | **3,8 s** | **2,5 s** |
+
+Durée des jobs (Lint / Tests 3.11 / Tests 3.12) : sans cache 11 s / 17 s / 12 s, premier passage 12 s / 11 s / 23 s, second passage 9 s / 8 s / 11 s.
+
+![pip install sans cache, premier et second passage, et comportement du cache](docs/captures/etape11-cache-pip.png)
+
+Ce que j'en retiens :
+
+- au premier passage il n'y a logiquement aucun gain, car le cache est vide : pip télécharge tout, puis l'étape `Post Run actions/setup-python` sauvegarde le cache (environ 15 Mo). Petite subtilité : le job `Tests (Python 3.12)` a déjà trouvé un cache, celui que `Lint (ruff)` venait de sauvegarder, car même Python et même `requirements-dev.txt` donnent la même clé. Mais sa restauration a pris 6,3 s sur ce runner, ce qui en fait le job le plus lent de toutes mes mesures.
+- au second passage les trois jobs trouvent le cache et `pip install` passe d'environ 4,0 s à 2,5 s (−37 %). Cependant, la restauration du cache se paie dans l'étape `setup-python`, qui passe de 0,2–0,5 s sans cache à 0,9–1,7 s, donc le gain net sur un job tourne autour d'une seconde.
+- le gain reste modeste car le cache de `setup-python` ne stocke que les paquets téléchargés : pip doit toujours résoudre et installer toutes les dépendances. Or ici elles sont petites et se téléchargent en environ 1 s depuis le réseau de GitHub. Les pics à 7,5 s sans cache viennent surtout du démarrage de pip (environ 5 s avant la première ligne `Collecting` sur le job 3.11), et le cache n'y change rien.
+- sur un projet avec des dépendances lourdes (paquets à compiler, centaines de Mo), le gain serait bien plus visible. Pour aller plus loin, on pourrait mettre en cache tout l'environnement virtuel, indexé sur le hash des requirements, ou passer à `uv`.
+- limite de la mesure : peu d'échantillons, sur des runners partagés (±1 à 3 s de bruit), d'où les médianes. Autre détail : `cache-dependency-path` ne pointe que sur `requirements-dev.txt`, qui inclut `requirements.txt` via `-r` sans que son contenu entre dans la clé. Ce n'est pas bloquant (pip retéléchargerait juste ce qui manque), mais `requirements*.txt` serait plus juste.
+
+**Étape 12 – rendre le pipeline obligatoire**
+
+J'ai fusionné le nouveau workflow sur `main` d'abord (un check n'est proposé qu'après avoir tourné au moins une fois). Ensuite, j'ai ajouté au ruleset de `main` les checks obligatoires `Lint (ruff)`, `Tests (Python 3.11)` et `Tests (Python 3.12)`, avec l'obligation d'être à jour avec `main` :
+
+![Checks obligatoires dans le ruleset](docs/captures/etape12-ruleset-checks.png)
+
+Pour vérifier, j'ai ouvert la PR [#7](https://github.com/Stephane-Dedu/vincitasks/pull/7) avec `test_priority_default` volontairement faux. Le verdict est clair : les deux jobs de tests échouent, la PR est en `mergeStateStatus: BLOCKED` et la tentative de fusion est refusée (« the base branch policy prohibits the merge »).
+
+![Fusion refusée pour la PR avec un test cassé](docs/captures/etape12-merge-refuse.png)
+
+![PR avec le test cassé](docs/captures/etape12-pr-test-casse.png)
+
+[à compléter : capture du bouton Merge grisé sur la PR #7]
+
+**Étape 13 – badge et annulation des exécutions obsolètes**
+
+Le badge CI est en haut du README (PR [#8](https://github.com/Stephane-Dedu/vincitasks/pull/8)) :
+
+![Badge CI passing sur la page du dépôt](docs/captures/etape13-badge.png)
+
+Pour le bloc `concurrency` (groupe `ci-${{ github.ref }}`, `cancel-in-progress: true`), j'ai vérifié l'annulation en conditions réelles. J'ai poussé un premier commit (run créé à 14:17:41), puis un second 10 s plus tard, pendant que le premier tournait encore. GitHub a annulé le premier run (« Canceling since a higher priority waiting request for ci-refs/pull/8/merge exists ») et seul le second est allé au bout :
+
+![Le premier run est annulé par le second](docs/captures/etape13-concurrency.png)
+
+![Run annulé dans l'onglet Actions](docs/captures/etape13-run-annule.png)
+
+Deux remarques sur ce comportement :
+
+- l'étape d'archivage JUnit s'est quand même exécutée sur les deux jobs de tests annulés, puisque `if: always()` inclut l'annulation. Le job 3.11, coupé pendant `pip install`, n'avait rien à archiver. Le job 3.12, lui, a été coupé pendant `pytest` et a publié un rapport potentiellement incomplet. `if: success() || failure()` garderait l'artefact en cas d'échec tout en l'ignorant sur un run annulé.
+- le groupe `ci-${{ github.ref }}` s'applique aussi à `main` : deux fusions rapprochées annuleraient le run du premier commit, qui resterait donc sans statut. On pourrait limiter l'annulation aux PR avec `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
+
 ### Durée du pipeline avant / après cache
 
-- sans cache (étape 8) : `pip install` 5 s, job 12 s
-- avec cache : [à compléter : TP 1C, premier et second passage]
+- premier pipeline, un seul job, sans cache (étape 8) : `pip install` 5 s, job 12 s
+- pipeline industrialisé, `pip install` en médiane sur les trois jobs (étape 11) : **sans cache 4,0 s, premier passage 3,8 s, second passage 2,5 s**
 
 ### Difficultés rencontrées
 

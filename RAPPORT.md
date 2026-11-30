@@ -9,6 +9,8 @@ Dépôt : https://github.com/Stephane-Dedu/vincitasks
 
 Tout d'abord, j'ai posé les règles de contribution via une PR ([#1](https://github.com/Stephane-Dedu/vincitasks/pull/1)) : un fichier `.github/CODEOWNERS` qui me désigne propriétaire de tout le dépôt et en particulier de `/.github/workflows/` (le pipeline décide de ce qui peut être fusionné, c'est donc la partie la plus sensible), ainsi qu'un modèle de PR qui oblige chaque contribution à dire pourquoi, quoi, comment tester et quel est son impact sécurité.
 
+Les deux fichiers sont réellement utilisés. GitHub valide le `CODEOWNERS` (l'API `codeowners/errors` ne remonte aucune erreur). Quant au modèle, il a été rempli dans toutes les PR du dépôt, de la [#1](https://github.com/Stephane-Dedu/vincitasks/pull/1) à la [#11](https://github.com/Stephane-Dedu/vincitasks/pull/11), y compris les cases « Impact sécurité ».
+
 Ensuite, `main` est protégée par un ruleset « Protection de main » (cible : branche par défaut, statut Active) :
 
 | Règle | Réglage | Risque couvert |
@@ -23,6 +25,7 @@ Ensuite, `main` est protégée par un ruleset « Protection de main » (cible : 
 | Bypass list | vide | personne, pas même moi en tant qu'admin, ne peut contourner les règles (sinon la protection ne vaut pas grand-chose). |
 | Require status checks to pass : `Lint (ruff)`, `Tests (Python 3.11)`, `Tests (Python 3.12)` | activé (TP 1C) | une PR dont le lint ou les tests échouent, sur l'une ou l'autre version de Python, ne peut plus être fusionnée : la CI devient un contrôle obligatoire et plus seulement une indication. |
 | Require branches to be up to date before merging | activé (TP 1C) | les checks doivent avoir tourné sur une branche à jour avec `main`, sinon deux PR vertes chacune de leur côté peuvent casser `main` une fois combinées. |
+| Require signed commits | activé (bonus) | chaque commit fusionné sur `main` doit porter une signature vérifiée par GitHub, ce qui garantit qu'il vient bien de son auteur et n'a pas été modifié en route (voir la section bonus). |
 
 Configuration vérifiée via l'API GitHub (état au TP 1A, les checks obligatoires sont ajoutés à l'étape 12) :
 
@@ -133,7 +136,9 @@ J'ai fusionné le nouveau workflow sur `main` d'abord (un check n'est proposé q
 
 ![Checks obligatoires dans le ruleset](docs/captures/etape12-ruleset-checks.png)
 
-Pour vérifier, j'ai ouvert la PR [#7](https://github.com/Stephane-Dedu/vincitasks/pull/7) avec `test_priority_default` volontairement faux. Le verdict est clair : les deux jobs de tests échouent, la PR est en `mergeStateStatus: BLOCKED` et la tentative de fusion est refusée (« the base branch policy prohibits the merge »).
+Pour vérifier, j'ai ouvert la PR [#7](https://github.com/Stephane-Dedu/vincitasks/pull/7) avec `test_priority_default` volontairement faux. Le verdict est clair : les deux jobs de tests échouent, la PR est en `mergeStateStatus: BLOCKED` et la tentative de fusion est refusée. L'API GitHub donne la raison exacte : « Repository rule violations found – 2 of 3 required status checks are failing ».
+
+La règle « branche à jour » s'est aussi appliquée en conditions réelles : après la fusion de la PR #10, la PR #11 n'était plus à jour avec `main`. Elle a donc dû être mise à jour (commit `Merge branch 'main' into ci/gitlab-ci`) et repasser la CI avant de pouvoir être fusionnée.
 
 ![Fusion refusée pour la PR avec un test cassé](docs/captures/etape12-merge-refuse.png)
 
@@ -162,6 +167,52 @@ Deux remarques sur ce comportement :
 
 - premier pipeline, un seul job, sans cache (étape 8) : `pip install` 5 s, job 12 s
 - pipeline industrialisé, `pip install` en médiane sur les trois jobs (étape 11) : **sans cache 4,0 s, premier passage 3,8 s, second passage 2,5 s**
+
+### Bonus
+
+**Hook pre-commit qui lance ruff avant chaque commit**
+
+PR [#10](https://github.com/Stephane-Dedu/vincitasks/pull/10) : un `.pre-commit-config.yaml` qui utilise le hook officiel `astral-sh/ruff-pre-commit` en `v0.7.4`, la même version que `requirements-dev.txt`, pour que le poste et la CI rendent exactement le même verdict. J'ai aussi ajouté `pre-commit==4.6.2` aux dépendances de dev et `pre-commit install` dans le README.
+
+Pour tester, j'ai ajouté un `import os` inutilisé dans `app/routes.py` : le commit est refusé (`F401`, `I001`) et `HEAD` ne bouge pas. Le retour arrive en moins d'une seconde, sur mon poste, au lieu d'une trentaine de secondes via la CI. Cependant, un hook local se contourne avec `git commit --no-verify` : il complète la CI obligatoire mais ne la remplace pas.
+
+![Le hook pre-commit refuse un commit qui ne passe pas ruff](docs/captures/bonus-precommit.png)
+
+**Commits signés (clé SSH)**
+
+J'ai configuré la signature SSH pour ce dépôt (`gpg.format ssh`, `user.signingkey`, `commit.gpgsign true`) avec ma clé ed25519, ajoutée sur GitHub comme clé de signature. Ensuite, j'ai activé la règle « Require signed commits » dans le ruleset de `main`.
+
+Pour vérifier, j'ai pris la PR #10, dont les commits n'étaient pas encore signés : la fusion est refusée avec « Commits must have verified signatures ». Après un `git rebase --gpg-sign` sur `main` (ce qui la remettait aussi à jour), les trois commits sont vus comme `verified=true` par GitHub et la PR redevient fusionnable. Les commits de fusion créés par GitHub sont signés par sa propre clé, ils passent donc la règle sans rien faire de plus.
+
+![Commits non signés : fusion refusée](docs/captures/bonus-signature-refus.png)
+
+![Commits re-signés : vérifiés par GitHub, PR fusionnable](docs/captures/bonus-signature-ok.png)
+
+![Badges Verified sur les commits de la PR #10](docs/captures/bonus-signature-verified.png)
+
+Limites : j'utilise la même clé pour m'authentifier et pour signer, alors qu'une clé dédiée à la signature serait plus propre. De plus, la règle ne s'applique qu'aux nouveaux commits, donc l'historique antérieur reste non signé.
+
+**Équivalent GitLab CI**
+
+PR [#11](https://github.com/Stephane-Dedu/vincitasks/pull/11) : un `.gitlab-ci.yml` qui reproduit le pipeline GitHub Actions, poussé sur le projet https://gitlab.com/Pir4a/vincitask (MR !1). Comparaison des deux syntaxes :
+
+| Notion | GitHub Actions | GitLab CI |
+|---|---|---|
+| Fichier | `.github/workflows/*.yml`, plusieurs workflows possibles | un `.gitlab-ci.yml` à la racine (plus des `include:`) |
+| Déclencheurs | `on: push / pull_request` | `workflow: rules:` sur `$CI_PIPELINE_SOURCE` et `$CI_COMMIT_BRANCH` |
+| Ordre des jobs | tout en parallèle, sauf `needs:` | `stages:` exécutés dans l'ordre, `needs:` pour s'en affranchir |
+| Environnement | `runs-on: ubuntu-latest` + `actions/setup-python` | `image: python:3.12-slim`, chaque job tourne dans un conteneur |
+| Matrice | `strategy: matrix:` | `parallel: matrix:` |
+| Réutilisation | actions du Marketplace (`uses:`) | gabarits `extends:` (job caché `.python`), `include:` |
+| Cache pip | `cache: pip` dans `setup-python`, clé calculée par l'action | `cache: key: files:` + `paths:` explicites, avec `PIP_CACHE_DIR` |
+| Rapport JUnit | `actions/upload-artifact` + `if: always()` | `artifacts: when: always` + `reports: junit`, résultats affichés dans la MR |
+| Annulation des runs obsolètes | `concurrency: cancel-in-progress` | `workflow: auto_cancel: on_new_commit` + `interruptible: true` |
+| Droits du jeton | `permissions: contents: read` dans le YAML | `CI_JOB_TOKEN` réglé dans les paramètres du projet, pas dans le YAML |
+| Checks obligatoires | ruleset « Require status checks » | « Pipelines must succeed » dans les paramètres des MR |
+
+En conclusion, GitHub Actions assemble des briques toutes faites (`setup-python` cache la logique du cache, par exemple), alors que GitLab CI est plus explicite : on choisit l'image, le dossier de cache et la clé soi-même. GitLab intègre aussi nativement les résultats JUnit dans la MR, là où GitHub demande une action supplémentaire pour les afficher. À l'inverse, GitHub garde les droits du jeton dans le YAML, donc relus en PR comme le reste du code.
+
+Exécution : le pipeline a bien été déclenché par la MR, mais GitLab a refusé de lancer les jobs (« Identity verification is required in order to run CI jobs ») tant que le compte n'est pas vérifié. C'est sa protection contre l'abus des runners gratuits. Le YAML est valide d'après l'API GitLab (`yamlErrors: false`). [à compléter : résultat et durées du pipeline GitLab une fois le compte vérifié]
 
 ### Difficultés rencontrées
 

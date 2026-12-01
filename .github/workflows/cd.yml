@@ -70,7 +70,7 @@ jobs:
             echo "- Digest : \`${DIGEST}\`"
             echo "- Référence déployée : \`${IMAGE}\`"
             echo "- Tags :"
-            echo "${TAGS}" | sed 's/^/  - `/; s/$/`/'
+            while IFS= read -r tag; do echo "  - \`${tag}\`"; done <<< "${TAGS}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-recette:

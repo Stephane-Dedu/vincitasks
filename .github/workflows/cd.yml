@@ -15,6 +15,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.ref.outputs.image }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,16 +50,25 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Référence immuable : on déploiera ce digest, jamais un tag qui peut bouger
+      - id: ref
+        name: Référence de l'image par digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
       - name: Résumé de l'image
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ${{ steps.ref.outputs.image }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           {
             echo "### Image publiée"
             echo "- Version : \`${VERSION}\`"
             echo "- Digest : \`${DIGEST}\`"
+            echo "- Référence déployée : \`${IMAGE}\`"
             echo "- Tags :"
             echo "${TAGS}" | sed 's/^/  - `/; s/$/`/'
           } >> "$GITHUB_STEP_SUMMARY"

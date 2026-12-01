@@ -1,0 +1,17 @@
+# Exigences du sujet
+.git
+.venv
+tests
+*.db
+
+# Inutile dans l'image (outillage, CI, documentation, caches)
+.github
+.gitlab-ci.yml
+.pre-commit-config.yaml
+docs
+RAPPORT.md
+rapport-tests.xml
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache

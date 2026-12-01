@@ -226,6 +226,177 @@ Exécution : le pipeline a bien été déclenché par la MR, mais GitLab a refus
 
 ## Jour 2 – Build, versionnement et déploiement continu
 
+### Construire et publier l'image (TP 2A)
+
+**Étape 1 – Dockerfile et `.dockerignore`**
+
+Le `Dockerfile` (PR [#13](https://github.com/Stephane-Dedu/vincitasks/pull/13)) répond à chaque exigence du sujet :
+
+| Exigence | Mise en œuvre |
+|---|---|
+| Multi-stage | étape `build` qui fait `pip install --prefix=/install`, l'image finale ne copie que `/install` et le code (`app/`, `wsgi.py`) |
+| Image slim | `python:3.12-slim` pour les deux étapes |
+| Non root | utilisateur et groupe `vincitasks` (UID/GID 10001), `USER 10001:10001` en numérique pour que Kubernetes puisse vérifier `runAsNonRoot` |
+| gunicorn | `gunicorn -b 0.0.0.0:8000 -w 2 wsgi:app` |
+| `APP_VERSION` | `ARG APP_VERSION` recopié dans `ENV APP_VERSION`, lu par l'application et renvoyé par `/health` |
+| Base SQLite | `VINCITASKS_DB=/tmp/vincitasks.db`, un dossier où l'utilisateur non root a le droit d'écrire |
+| Healthcheck | `HEALTHCHECK` qui appelle `/health` avec Python (`slim` ne contient pas `curl`) |
+
+Côté cache, j'ai suivi l'indice du sujet : `requirements.txt` est copié et installé **avant** le code, donc tant que les dépendances ne changent pas, la couche `pip install` (la plus longue) reste en cache. J'ai aussi déclaré `ARG APP_VERSION` le plus tard possible, juste avant `USER`. Changer de version n'invalide alors aucune couche lourde, ce que j'ai vérifié en reconstruisant avec une autre version : le `pip install` et la copie des dépendances sont restés `CACHED`.
+
+Le `.dockerignore` exclut `.git`, `.venv`, `tests`, `*.db` comme demandé, mais aussi l'outillage, la CI, la documentation et les caches. Dans l'image, `/app` ne contient donc que `app/` et `wsgi.py`, qui appartiennent à root : l'application peut les lire mais pas les modifier.
+
+J'ai ensuite comparé mon travail au corrigé fourni : toutes les exigences y sont et mon `.dockerignore` couvre le sien. J'en ai repris un point qui m'avait échappé, les **2 workers gunicorn** (`-w 2`) : avec un seul worker synchrone, une requête lente bloque toutes les autres, y compris le healthcheck.
+
+**Étape 2 – test en local et taille de l'image**
+
+L'image répond `{"status":"ok","version":"0.0.1-local"}`, tourne sous `uid=10001(vincitasks)` et passe `healthy` :
+
+![Test de l'image en local](docs/captures/jour2-etape2-test-local.png)
+
+| Image de base | Taille de l'image VinciTasks |
+|---|---|
+| `python:3.12-slim` | **157 Mo** (157 266 374 octets) |
+| `python:3.12` (complète) | **1,14 Go** (1 136 065 930 octets) |
+
+L'image slim est donc environ 7 fois plus légère. L'historique des couches montre que nos dépendances ne pèsent que 12,7 Mo : la quasi-totalité de l'écart vient de l'image de base. La version complète embarque compilateurs, en-têtes et outils système dont l'application n'a pas besoin à l'exécution. Ce sont autant de Mo à transférer à chaque déploiement, et autant de paquets susceptibles de porter des vulnérabilités.
+
+![Comparaison des tailles et couches de l'image](docs/captures/jour2-etape2-tailles-images.png)
+
+**Étape 3 – publication depuis le pipeline**
+
+`.github/workflows/cd.yml` se déclenche sur chaque push dans `main` et chaque tag `v*.*.*`. Le workflow démarre avec `permissions: {}` (aucun droit par défaut) et le job `image` ne reçoit que `contents: read` et `packages: write`. Le job enchaîne :
+- Buildx ;
+- la connexion à `ghcr.io` avec le `GITHUB_TOKEN` éphémère du job ;
+- le calcul des tags avec `docker/metadata-action` (`type=sha` et `type=semver,pattern={{version}}`) ;
+- le build et le push avec `APP_VERSION` en build-arg et le cache `type=gha`.
+
+`metadata-action` ajoute aussi les labels OCI (commit, dépôt, version) et le tag `latest` à chaque version semver. Sur le build du tag `v1.0.0`, le cache a joué : 8 couches `CACHED`, importées du cache GitHub Actions.
+
+**Étape 4 – première version `v1.0.0`**
+
+Après la fusion de la PR #13, j'ai posé le tag annoté `v1.0.0` et je l'ai poussé. Le package `vincitasks` sur GHCR porte bien les tags `1.0.0` et `sha-cdfa8b5` (plus `latest`). Il est déjà public (lisible sans authentification), je n'ai donc pas eu à changer sa visibilité.
+
+**Digest de l'image 1.0.0 : `sha256:dce16e9ca9e80bca540cfb43bc90bfb96226bf5ecf05a1e12cfad8f53d86a1e9`**
+
+![Package GHCR et ses tags](docs/captures/jour2-etape4-package-ghcr.png)
+
+![Tag v1.0.0, tags et digests](docs/captures/jour2-etape4-tag-digests.png)
+
+**Tag ou digest ?** Un tag (`1.0.0`, `sha-cdfa8b5`, `latest`) est une étiquette lisible mais mobile : on peut la réattribuer à une autre image. Un digest (`sha256:…`) est l'empreinte calculée à partir du contenu même de l'image : il ne peut désigner qu'une seule image, et garantit qu'on déploie exactement ce qui a été construit et testé.
+
+J'en ai eu un exemple concret pendant le TP. Le push sur `main` a d'abord publié `sha-cdfa8b5` avec le digest `sha256:745d949a…`. Quand le tag `v1.0.0` a reconstruit **le même commit** avec `APP_VERSION=1.0.0`, `sha-cdfa8b5` s'est retrouvé sur `sha256:dce16e9c…`. Le tag a donc bougé alors que le code n'avait pas changé, ce qui explique pourquoi on déploie par digest.
+
+Pour finir, j'ai tiré l'image **par son digest** et je l'ai lancée en local : elle répond bien `"version":"1.0.0"`, et ses labels OCI la relient au commit `cdfa8b5`. Mon Mac étant en arm64 et l'image construite pour l'architecture du runner (amd64), il a fallu `--platform linux/amd64`.
+
+![Image 1.0.0 tirée et lancée par digest](docs/captures/jour2-etape4-image-1.0.0.png)
+
+### Déploiement continu en recette et en production (TP 2B)
+
+**Étape 5 – environnements**
+
+| Environnement | Règles de protection | Branches autorisées |
+|---|---|---|
+| `recette` | aucune | `main` et tags `v*` |
+| `production` | **Required reviewers : moi-même** (seul sur le dépôt) | `main` et tags `v*` |
+
+« Prevent self-review » est désactivé. Seul sur le dépôt, je suis à la fois celui qui fusionne et le seul approbateur possible : cette option rendrait tout déploiement en production impossible. En binôme, il faudrait l'activer, pour que celui qui pousse ne puisse pas approuver son propre déploiement. La restriction aux branches `main` et tags `v*` empêche, elle, de déployer depuis une branche de travail.
+
+![Environnements recette et production](docs/captures/jour2-etape5-environnements.png)
+
+**Étape 6 – jobs de déploiement**
+
+Tout d'abord, le `.gitattributes` force les fins de ligne LF sur `*.sh`. Les scripts `deploy.sh` et `smoke-test.sh` reprennent le contenu du sujet ; j'ai seulement renommé la variable de boucle inutilisée `i` en `_`, à la demande de `shellcheck`. Je les ai testés en local : le test de fumée réessaie tant que gunicorn démarre, sort avec le code 0 sur la bonne version, et avec le code 1 (« Version inattendue ») sur une autre.
+
+![Scripts testés en local](docs/captures/jour2-etape6-scripts-local.png)
+
+Le job `image` expose deux sorties : la `version` et la référence immuable `ghcr.io/stephane-dedu/vincitasks@sha256:…`, construite à partir de la sortie `digest` de `build-push-action`. `deploy-recette` (`needs: image`) puis `deploy-production` (`needs: [image, deploy-recette]`) :
+- se connectent à GHCR ;
+- déploient **cette référence par digest** ;
+- lancent le test de fumée sur la version attendue.
+
+La production écrit en plus un résumé dans `$GITHUB_STEP_SUMMARY` : image, version, commit, auteur. Chaque environnement a son groupe de `concurrency` (sans annulation) : deux déploiements ne peuvent jamais se chevaucher sur le même environnement. Enfin, les valeurs issues d'expressions `${{ }}` sont toujours passées aux scripts par `env:`, jamais interpolées dans le code shell, pour éviter toute injection.
+
+**Étape 7 – processus complet**
+
+J'ai fusionné la PR [#14](https://github.com/Stephane-Dedu/vincitasks/pull/14). Le pipeline a construit l'image (25 s), l'a déployée en recette (13 s, test de fumée OK), puis s'est arrêté sur l'environnement `production` en attendant l'approbation :
+
+![Attente d'approbation pour la production](docs/captures/jour2-etape7-attente-approbation.png)
+
+Une fois le déploiement approuvé, la production a été déployée en 10 s par digest (`sha256:d570bdf2…`), et le test de fumée a vérifié la version `sha-916ac87` :
+
+![Pipeline complet après approbation](docs/captures/jour2-etape7-pipeline-approuve.png)
+
+![Job de production : déploiement par digest, test de fumée et valeurs du résumé](docs/captures/jour2-etape7-resume-deploiement.png)
+
+### Release versionnée et retour arrière (TP 2C)
+
+**Étape 8 – release automatique et `v1.1.0`**
+
+Le job `release` (PR [#15](https://github.com/Stephane-Dedu/vincitasks/pull/15)) ne tourne que sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après `deploy-production`, avec la seule permission `contents: write`. Il lance `gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag`. Sur le run de `main`, il apparaît bien comme ignoré. Sur le tag `v1.1.0`, il a créé la [release v1.1.0](https://github.com/Stephane-Dedu/vincitasks/releases/tag/v1.1.0) une fois la production déployée et approuvée, avec des notes générées à partir des PR fusionnées :
+
+![Run du tag v1.1.0 : image, recette, production, release](docs/captures/jour2-etape8-run-v1.1.0.png)
+
+![Release v1.1.0](docs/captures/jour2-etape8-release-v1.1.0.png)
+
+**Pourquoi un incrément mineur ?** En versionnement sémantique, on incrémente le MINEUR quand on ajoute une fonctionnalité **rétrocompatible**. Le champ priorité en est l'exemple type : il est optionnel et a une valeur par défaut, donc un client existant qui n'envoie que `title` continue de fonctionner et reçoit simplement un champ de plus. Ce n'est pas un correctif (PATCH), et ça ne casse rien (pas de MAJOR).
+
+Petite nuance honnête : dans mon dépôt, l'ordre des TP fait que le champ priorité avait déjà été fusionné avant le tag `v1.0.0`. La 1.1.0 apporte donc surtout de nouvelles capacités de livraison (commits `feat:` du déploiement continu, release automatique, retour arrière), sans aucun changement cassant de l'API. C'est encore un incrément mineur, ce que confirment les Conventional Commits : des `feat:`, aucun `BREAKING CHANGE`.
+
+**Étape 9 – workflow de retour arrière**
+
+`.github/workflows/rollback.yml` (« Rollback production ») se déclenche par `workflow_dispatch` avec une entrée `version` obligatoire, et s'exécute dans l'environnement `production`, donc avec approbation. Le workflow :
+- refuse toute version qui n'est pas au format `X.Y.Z` ;
+- tire `ghcr.io/stephane-dedu/vincitasks:<version>` et **échoue explicitement si l'image n'existe pas** ;
+- redéploie l'image **par digest**, puis lance le test de fumée sur cette version.
+
+Il partage le groupe de concurrence de `deploy-production` : un retour arrière et un déploiement ne peuvent jamais se croiser. J'ai testé sa logique en local avant de la fusionner : `1.0` est refusé (format), `9.9.9` échoue avec « l'image n'existe pas », `1.0.0` est résolu par son digest.
+
+**Étape 10 – exercice d'incident**
+
+Scénario : la 1.1.0 est déclarée défectueuse et il faut revenir à la 1.0.0.
+
+| Événement | Heure (UTC) | Depuis la décision |
+|---|---|---|
+| Décision de revenir à la 1.0.0 | 14:43:51 | 0 s |
+| Run « Rollback production » créé | 14:43:54 | +3 s |
+| Déploiement en attente d'approbation | 14:43:57 | +6 s |
+| Approbation | 14:46:57 | +3 min 06 s |
+| Image 1.0.0 tirée (`sha256:dce16e9c…`, le digest publié à l'étape 4) | 14:47:03 | +3 min 12 s |
+| Conteneur redéployé | 14:47:06 | +3 min 15 s |
+| **Test de fumée réussi (version 1.0.0)** | **14:47:08** | **+3 min 17 s** |
+
+**Temps de restauration mesuré : 3 min 17 s.** Le verdict est clair : la partie technique ne prend qu'environ 17 s (6 s pour arriver à l'approbation, 11 s pour tirer, redéployer et tester). Les 3 minutes restantes, soit plus de 90 % du total, sont de l'attente humaine : le temps que l'approbateur voie la demande et la valide.
+
+![Chronologie de l'incident](docs/captures/jour2-etape10-incident.png)
+
+![Run du retour arrière approuvé](docs/captures/jour2-etape10-rollback-run.png)
+
+Deux idées pour réduire ce temps :
+
+- **réduire l'attente d'approbation**, qui pèse le plus lourd. On peut notifier immédiatement les approbateurs (alerte Slack ou notification mobile sur un déploiement en attente) et désigner plusieurs approbateurs d'astreinte, dont un seul suffit. On peut aussi prévoir un chemin de retour arrière pré-autorisé : la 1.0.0 a déjà été validée en recette et approuvée en production lors de sa sortie, donc revenir à une version déjà passée en production pourrait se faire sans nouvelle approbation, voire automatiquement quand le test de fumée ou la supervision échoue après un déploiement.
+- **réduire le temps technique** en gardant la version précédente prête à servir (déploiement blue/green) : l'ancienne image est déjà tirée et son conteneur déjà démarré, le retour arrière se résume à rebasculer le trafic. On supprime ainsi le pull et le démarrage, et on ramène la restauration à quelques secondes.
+
+Ma mesure a cependant une limite : elle part de la décision. Le temps de détection (entre le début du problème et le moment où le support le signale) n'est pas compté, alors qu'en vrai c'est souvent lui qui domine.
+
+### Permissions et secrets
+
+| Workflow / job | Droits du `GITHUB_TOKEN` | Pourquoi |
+|---|---|---|
+| `cd.yml` et `rollback.yml` (par défaut) | `{}` (aucun) | chaque job déclare explicitement ses besoins |
+| `image` | `contents: read`, `packages: write` | lire le code, pousser l'image sur GHCR |
+| `deploy-recette`, `deploy-production`, `rollback` | `contents: read`, `packages: read` | récupérer les scripts de déploiement, tirer l'image |
+| `release` | `contents: write` | créer la release |
+
+Le seul jeton utilisé est le `GITHUB_TOKEN`, généré pour chaque job et révoqué à la fin : aucun secret n'est écrit dans le dépôt. Par rapport au sujet, qui ne mentionnait que `packages: read`, j'ai ajouté `contents: read` aux jobs de déploiement : sans lui, ils ne pourraient pas récupérer les scripts `deploy.sh` et `smoke-test.sh`.
+
+### Difficultés rencontrées (Jour 2)
+
+- les PR #13 (image) et #14 (déploiement) étaient empilées. En supprimant la branche de la #13 après sa fusion, GitHub a **fermé** la #14 au lieu de la recibler sur `main`. J'ai dû recréer la branche, rouvrir la PR, la recibler, puis supprimer la branche : une PR empilée se recible **avant** de supprimer sa base.
+- l'image n'est construite que pour `linux/amd64` (le runner), alors que mon Mac est en arm64 : il faut `--platform linux/amd64` pour la lancer en local. Un build multi-architecture (`platforms: linux/amd64,linux/arm64` avec QEMU) réglerait ça, au prix d'un build plus long.
+- le `bash` de macOS (3.2) ne connaît pas `${VAR,,}`, utilisé pour mettre le nom du dépôt en minuscules : j'ai testé la logique du retour arrière avec un bash 5, comme sur le runner Ubuntu.
+- chaque fusion dans `main` déclenche un déploiement en production qui attend une approbation. Quand j'ai fusionné la PR #15 puis posé le tag `v1.1.0` sur le même commit, la production du tag a dû attendre que celle de `main` soit approuvée, à cause du groupe de concurrence partagé : deux approbations pour un seul changement. Ne déployer en production que les tags, et s'arrêter à la recette pour `main`, éviterait ce doublon.
+
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
 ## Jour 4 – DAST, non-régression, performance du pipeline

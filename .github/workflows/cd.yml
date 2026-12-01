@@ -103,3 +103,54 @@ jobs:
         env:
           VERSION: ${{ needs.image.outputs.version }}
         run: bash scripts/smoke-test.sh "$VERSION"
+
+  deploy-production:
+    name: Déploiement production
+    needs: [image, deploy-recette]
+    runs-on: ubuntu-latest
+    # L'environnement production exige une approbation avant de lancer ce job
+    environment: production
+    permissions:
+      contents: read # checkout des scripts de déploiement
+      packages: read # pull de l'image sur GHCR
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Déployer l'image (par digest)
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+        run: bash scripts/deploy.sh production "$IMAGE"
+
+      - name: Test de fumée
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+        run: bash scripts/smoke-test.sh "$VERSION"
+
+      - name: Résumé du déploiement
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          VERSION: ${{ needs.image.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          AUTHOR: ${{ github.event.head_commit.author.name }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          {
+            echo "### Déploiement en production réussi"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Image | \`${IMAGE}\` |"
+            echo "| Version | \`${VERSION}\` |"
+            echo "| Commit | \`${COMMIT}\` |"
+            echo "| Auteur du commit | ${AUTHOR} |"
+            echo "| Déclenché par | ${ACTOR} |"
+          } >> "$GITHUB_STEP_SUMMARY"

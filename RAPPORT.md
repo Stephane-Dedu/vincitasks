@@ -306,7 +306,9 @@ Pour finir, j'ai tiré l'image **par son digest** et je l'ai lancée en local : 
 
 **Étape 6 – jobs de déploiement**
 
-Tout d'abord, le `.gitattributes` force les fins de ligne LF sur `*.sh`. Les scripts `deploy.sh` et `smoke-test.sh` reprennent le contenu du sujet ; j'ai seulement renommé la variable de boucle inutilisée `i` en `_`, à la demande de `shellcheck`. Je les ai testés en local : le test de fumée réessaie tant que gunicorn démarre, sort avec le code 0 sur la bonne version, et avec le code 1 (« Version inattendue ») sur une autre.
+Tout d'abord, le `.gitattributes` force les fins de ligne LF sur `*.sh`. `deploy.sh` reprend le contenu du sujet. `smoke-test.sh` en garde la logique : jusqu'à 20 essais espacés de 2 s, succès si `/health` renvoie la version attendue, échec si la version diffère ou si l'application ne répond jamais. J'en ai seulement rendu les messages explicites.
+
+Dans les logs de la CI, le script d'origine laissait passer l'erreur brute de `curl` pendant que gunicorn démarrait (`Connection reset by peer`), puis ne disait plus rien en cas de succès : un test réussi avait donc l'air d'un échec. Il affiche maintenant chaque essai en attente, puis « OK : version … en ligne ». Je l'ai testé en local dans les trois cas : bonne version (code 0, au deuxième essai), mauvaise version (code 1, « Version inattendue ») et application absente (code 1 après 20 essais).
 
 ![Scripts testés en local](docs/captures/jour2-etape6-scripts-local.png)
 
@@ -359,7 +361,7 @@ Scénario : la 1.1.0 est déclarée défectueuse et il faut revenir à la 1.0.0.
 | Événement | Heure (UTC) | Depuis la décision |
 |---|---|---|
 | Décision de revenir à la 1.0.0 | 14:43:51 | 0 s |
-| Run « Rollback production » créé | 14:43:54 | +3 s |
+| Run « Rollback production » créé (`gh workflow run rollback.yml -f version=1.0.0`, l'équivalent en ligne de commande de « Run workflow ») | 14:43:54 | +3 s |
 | Déploiement en attente d'approbation | 14:43:57 | +6 s |
 | Approbation | 14:46:57 | +3 min 06 s |
 | Image 1.0.0 tirée (`sha256:dce16e9c…`, le digest publié à l'étape 4) | 14:47:03 | +3 min 12 s |

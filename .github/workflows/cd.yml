@@ -72,3 +72,34 @@ jobs:
             echo "- Tags :"
             echo "${TAGS}" | sed 's/^/  - `/; s/$/`/'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-recette:
+    name: Déploiement recette
+    needs: image
+    runs-on: ubuntu-latest
+    environment: recette
+    permissions:
+      contents: read # checkout des scripts de déploiement
+      packages: read # pull de l'image sur GHCR
+    # Un seul déploiement à la fois par environnement, sans annuler celui en cours
+    concurrency:
+      group: deploy-recette
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Déployer l'image (par digest)
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+        run: bash scripts/deploy.sh recette "$IMAGE"
+
+      - name: Test de fumée
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+        run: bash scripts/smoke-test.sh "$VERSION"

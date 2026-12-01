@@ -154,3 +154,18 @@ jobs:
             echo "| Auteur du commit | ${AUTHOR} |"
             echo "| Déclenché par | ${ACTOR} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Release GitHub
+    needs: deploy-production
+    # Uniquement sur un tag de version, une fois la production déployée et vérifiée
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # création de la release
+    steps:
+      - name: Créer la release avec les notes générées
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag

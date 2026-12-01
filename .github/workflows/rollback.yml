@@ -1,0 +1,83 @@
+name: Rollback production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à redéployer en production (ex. 1.0.0)"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  rollback:
+    name: Retour arrière en production
+    runs-on: ubuntu-latest
+    # Même environnement que le déploiement : l'approbation reste obligatoire
+    environment: production
+    permissions:
+      contents: read # checkout des scripts de déploiement
+      packages: read # pull de l'image sur GHCR
+    # Même groupe que le job deploy-production de cd.yml : jamais deux
+    # déploiements de production en même temps, quel que soit le workflow
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier le format de la version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version invalide « ${VERSION} » : format attendu X.Y.Z (ex. 1.0.0)"
+            exit 1
+          fi
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: pull
+        name: Récupérer l'image de la version demandée
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
+          if ! docker pull "$IMAGE"; then
+            echo "::error::L'image ${IMAGE} n'existe pas sur GHCR : retour arrière impossible vers ${VERSION}"
+            exit 1
+          fi
+          # On redéploie par digest, comme le pipeline de déploiement
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")" >> "$GITHUB_OUTPUT"
+
+      - name: Redéployer en production (par digest)
+        env:
+          IMAGE: ${{ steps.pull.outputs.image }}
+        run: bash scripts/deploy.sh production "$IMAGE"
+
+      - name: Test de fumée
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/smoke-test.sh "$VERSION"
+
+      - name: Résumé du retour arrière
+        env:
+          IMAGE: ${{ steps.pull.outputs.image }}
+          VERSION: ${{ inputs.version }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          {
+            echo "### Retour arrière en production réussi"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version restaurée | \`${VERSION}\` |"
+            echo "| Image | \`${IMAGE}\` |"
+            echo "| Déclenché par | ${ACTOR} |"
+            echo "| Test de fumée réussi à | $(date -u +'%H:%M:%S UTC') |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -465,7 +465,7 @@ PR [#18](https://github.com/Stephane-Dedu/vincitasks/pull/18) :
 - `scripts/deploy.sh` lance le conteneur avec `-e SECRET_KEY` : Docker reprend la valeur dans l'environnement du job, sans qu'elle apparaisse dans la ligne de commande ni dans les logs ;
 - les jobs `deploy-production` et `rollback` reçoivent `SECRET_KEY: ${{ secrets.SECRET_KEY }}` par `env:`. Le secret vit dans l'environnement GitHub `production`, donc seuls les jobs qui s'exécutent dans cet environnement, après approbation, peuvent le lire.
 
-La valeur est une chaîne aléatoire de 64 caractères, générée directement dans le gestionnaire de secrets : elle n'a jamais été écrite dans le dépôt. Les 9 tests passent toujours, bandit ne remonte plus d'alerte B105 et `gitleaks dir app` ne trouve plus rien. En local, j'ai vérifié que le conteneur reçoit bien la variable quand elle est définie, et que rien n'est transmis sans elle, ce qui est le cas de la recette.
+La valeur est une chaîne aléatoire de 64 caractères, générée par `openssl rand -hex 32` et envoyée directement à `gh secret set SECRET_KEY --env production` : elle n'a jamais été écrite dans un fichier ni dans le dépôt. gitleaks ne trouve donc rien, et c'est normal : le dépôt ne contient que la référence `${{ secrets.SECRET_KEY }}`, que gitleaks ignore car c'est un nom et non une valeur. Je l'ai vérifié : la même valeur écrite en dur (`SECRET_KEY = "<64 caractères hexadécimaux>"`) serait bien détectée. Les 9 tests passent toujours, bandit ne remonte plus d'alerte B105 et `gitleaks dir app` ne trouve plus rien. En local, j'ai vérifié que le conteneur reçoit bien la variable quand elle est définie, et que rien n'est transmis sans elle, ce qui est le cas de la recette.
 
 [à compléter : vérification du déploiement en production avec le secret]
 
@@ -479,6 +479,7 @@ Le job « Secrets (gitleaks) » de `.github/workflows/security.yml` (PR [#19](ht
 
 - **sur une PR, il passe** : gitleaks-action n'analyse que les commits de la PR (`--log-opts … <sha>^..<sha>`, 1 commit sur la PR #19), et aucun n'ajoute de secret ;
 - **en analyse complète, il échoue** (`workflow_dispatch`, et le lundi via `schedule`) : 45 commits analysés, 2 secrets trouvés dans le commit initial `39c4f30`. Retirer un secret du code ajoute seulement un nouveau commit : l'ancien, avec le secret, reste dans l'historique, et `fetch-depth: 0` donne à gitleaks tout cet historique.
+- **sur un push dans `main`, il passe… sans rien analyser** : le log indique « 0 commits scanned ». gitleaks-action exclut les commits de fusion (`--no-merges`) et ne suit que le premier parent (`--first-parent`). Or, sur `main`, tout arrive par fusion de PR. La protection repose donc en réalité sur l'analyse des PR et sur l'analyse complète du lundi. Ça reste solide tant que tout passe par une PR, ce que le ruleset de `main` impose, mais ce job « vert » sur `main` ne prouve rien à lui seul.
 
 ![Analyse complète en échec](docs/captures/jour3a-etape4-scan-complet-run.png)
 

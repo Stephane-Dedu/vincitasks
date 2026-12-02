@@ -4,6 +4,11 @@ Chaque test reproduit une faille détectée par Bandit et Semgrep : il échoue s
 l'ancien code et passe une fois la faille corrigée.
 """
 
+import ast
+from pathlib import Path
+
+WSGI = Path(__file__).resolve().parent.parent / "wsgi.py"
+
 
 def test_recherche_injection_sql_ne_renvoie_rien(client):
     """B608 / tainted-sql-string : `q` ne doit jamais être interprété comme du SQL."""
@@ -24,3 +29,20 @@ def test_import_yaml_refuse_les_objets_python(client):
     resp = client.post("/tasks/import", data=document, content_type="application/x-yaml")
     assert resp.status_code == 400
     assert client.get("/tasks").get_json() == []
+
+
+def test_serveur_de_dev_sans_debug_ni_ecoute_sur_toutes_les_interfaces():
+    """B104 / avoid_app_run_with_bad_host : `python wsgi.py` ne doit ni activer le
+    débogueur (exécution de code à distance) ni écouter sur toutes les interfaces."""
+    arbre = ast.parse(WSGI.read_text())
+    appels = [
+        n for n in ast.walk(arbre)
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "run"
+    ]
+    assert appels, "app.run() introuvable dans wsgi.py"
+    for appel in appels:
+        options = {k.arg: k.value for k in appel.keywords}
+        hote = options.get("host", appel.args[0] if appel.args else None)
+        debug = options.get("debug")
+        assert not (isinstance(debug, ast.Constant) and debug.value is True), "debug=True"
+        assert not (isinstance(hote, ast.Constant) and hote.value == "0.0.0.0"), "host=0.0.0.0"

@@ -539,4 +539,78 @@ Ce que j'en retiens :
 | R3 – pas de vulnérabilité haute ou critique corrigeable | Dependabot hebdomadaire. Les correctifs de Werkzeug, Jinja2 et requests sont proposés mais pas encore fusionnés : à traiter. |
 | R7 – moindre privilège et coffre à secrets | `permissions: {}` partout et droits job par job, `persist-credentials: false`, `SECRET_KEY` dans les secrets de l'environnement `production`. |
 
+### Partie B – Pipeline de sécurité
+
+**Étape 7 – compléter `security.yml`**
+
+`security.yml` (PR [#37](https://github.com/Stephane-Dedu/vincitasks/pull/37)) se déclenchait déjà sur un push dans `main`, sur les PR vers `main`, chaque lundi (`cron: "0 6 * * 1"`) et à la demande. J'y ai ajouté quatre jobs, qui tournent **en parallèle** du job `secrets` (aucun `needs`) :
+
+| Job | Outil et configuration | Bloquant | Règle PSSI |
+|---|---|---|---|
+| `sast` – SAST (Semgrep) | conteneur `semgrep/semgrep`, `semgrep scan --config p/python --config p/owasp-top-ten --sarif --output semgrep.sarif`, puis `upload-sarif` vers Code scanning | non (rapport) | R4 |
+| `bandit` – SAST (Bandit) | `bandit -r app wsgi.py --severity-level medium` | **oui** | R4 |
+| `sca` – SCA (pip-audit, Trivy) | `pip-audit -r requirements.txt`, puis Trivy `fs` en `HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: "1"` | **oui** | R3 |
+| `image` – Image (Trivy, SBOM) | `docker build`, Trivy sur l'image (mêmes seuils), puis SBOM CycloneDX archivé avec `upload-artifact` (`retention-days: 90`) | **oui** | R5, R6, R10 |
+
+J'ai appliqué les mêmes règles de durcissement qu'à l'étape 5 :
+- chaque job n'a que `contents: read`, et seul `sast` reçoit en plus `security-events: write`, nécessaire pour publier le rapport SARIF ;
+- les nouvelles actions (`codeql-action/upload-sarif`, `trivy-action`) sont épinglées par SHA de commit vérifié, et l'image Semgrep l'est par digest ;
+- `bandit` et `pip-audit` sont installés en version figée ;
+- aucune commande `run:` n'utilise d'expression `${{ }}` : l'image est construite avec la variable `GITHUB_SHA`.
+
+Le job `sast` n'est pas bloquant car `semgrep scan` sans `--error` renvoie 0 même s'il trouve des problèmes. Le rapport est quand même envoyé dans Code scanning, même si l'analyse plante (`success() || failure()`).
+
+Côté `image`, le SBOM est produit et archivé **même si l'analyse Trivy échoue** : l'inventaire d'une image bloquée reste utile. Sur le code actuel, il recense 104 composants (CycloneDX 1.6) : 87 paquets Debian, 16 paquets Python et le système. On y retrouve les versions vulnérables listées plus bas, et c'est tout l'intérêt d'un SBOM : répondre en une minute à « sommes-nous concernés par telle CVE ? ». L'artefact expire le 2027-03-02, soit 90 jours après sa création (R6 et R10).
+
+**Étape 8 – rendre les contrôles obligatoires**
+
+J'ai ajouté `Secrets (gitleaks)`, `SAST (Bandit)`, `SCA (pip-audit, Trivy)` et `Image (Trivy, SBOM)` aux checks obligatoires du ruleset de `main`. Ils s'ajoutent aux trois de la CI, soit 7 checks, toujours sans contournement possible et avec obligation d'être à jour avec `main` :
+
+![Checks obligatoires de main](docs/captures/jour3b-etape8-checks-requis.png)
+
+J'ai ensuite lancé le workflow sur le code actuel de `main`. Le verdict est clair : il **échoue**. `SAST (Bandit)`, `SCA (pip-audit, Trivy)` et `Image (Trivy, SBOM)` sont en échec ; `Secrets (gitleaks)` et `SAST (Semgrep)` passent.
+
+![Workflow Sécurité en échec sur main](docs/captures/jour3b-etape8-run-echec.png)
+
+![Problèmes détectés par chaque outil](docs/captures/jour3b-etape8-problemes.png)
+
+Liste des problèmes détectés :
+
+| Outil | Règle ou CVE | Fichier | Sévérité |
+|---|---|---|---|
+| Bandit | `B608` hardcoded_sql_expressions (injection SQL) | `app/routes.py:72` | Medium |
+| Bandit | `B506` yaml_load (`yaml.load` non sûr) | `app/routes.py:80` | Medium |
+| Bandit | `B104` hardcoded_bind_all_interfaces (écoute sur `0.0.0.0`) | `wsgi.py:6` | Medium |
+| pip-audit | Werkzeug 3.0.3 : 7 vulnérabilités, dont CVE-2024-49766, CVE-2024-49767, CVE-2025-66221, CVE-2026-21860, CVE-2026-27199, CVE-2026-102598 (corrigées en 3.1.9) | `requirements.txt` | Medium |
+| pip-audit | Jinja2 3.1.4 : CVE-2024-56201, CVE-2024-56326, CVE-2025-27516 (corrigées en 3.1.6) | `requirements.txt` | Medium |
+| pip-audit | requests 2.31.0 : CVE-2024-35195, CVE-2024-47081, CVE-2026-25645 (corrigées en 2.33.0) | `requirements.txt` | Medium |
+| pip-audit | Flask 3.0.3 : CVE-2026-27205 (corrigée en 3.1.3) | `requirements.txt` | Low |
+| Trivy (image) | `CVE-2026-124851`, `libzstd1` 1.5.7+dfsg-1 (corrigée en 1.5.7+dfsg-1+deb13u1) | image de base `python:3.12-slim` (Debian 13.8) | **High** |
+| Semgrep (non bloquant) | `tainted-sql-string` | `app/routes.py:72` | error |
+| Semgrep (non bloquant) | `avoid-pyyaml-load` | `app/routes.py:80` | error |
+| Semgrep (non bloquant) | `avoid_app_run_with_bad_host` | `wsgi.py:6` | warning |
+| Semgrep (non bloquant) | `dependabot-missing-cooldown` (×3) | `.github/dependabot.yml:6, 15, 24` | warning |
+
+Les sévérités des dépendances viennent de Trivy, car pip-audit n'en affiche pas. Trivy `fs`, lui, ne trouve **aucune** vulnérabilité HIGH ou CRITICAL corrigeable : son étape passe, et c'est pip-audit qui fait échouer le job `sca`.
+
+Ce que j'en retiens :
+
+- **Bandit et Semgrep convergent sur les trois problèmes du code**, avec des règles différentes. Semgrep va plus loin sur l'injection SQL : son analyse de flux (`tainted-sql-string`) suit la donnée depuis le paramètre `q` de la requête jusqu'à la requête SQL. Ce n'est donc pas une alerte théorique, la faille est exploitable. Même chose pour `yaml.load` sur le corps de la requête, qui permet d'instancier des objets Python arbitraires. Ni l'un ni l'autre ne signale en revanche le `debug=True` de `wsgi.py`, alors que le débogueur de Werkzeug exposé, c'est une exécution de code à distance. Ce serveur de développement n'est heureusement pas celui de l'image, qui utilise gunicorn.
+- **pip-audit et Trivy voient les mêmes vulnérabilités, mais n'appliquent pas la même politique.** Les 13 vulnérabilités connues des dépendances sont toutes MEDIUM ou LOW. Trivy, réglé sur la R3 (haute ou critique avec correctif), les laisse passer ; pip-audit n'a pas de seuil et bloque sur la moindre. Notre pipeline est donc plus strict que la PSSI. Je pense que c'est le bon choix tant que les correctifs sont de simples montées de version mineures, déjà proposées par Dependabot (#34, #32, #31). Assouplir pip-audit avec `--ignore-vuln` relèverait d'une dérogation R8.
+- **La seule vulnérabilité HIGH vient de l'image de base**, pas de notre code : `libzstd1` dans Debian 13.8. Elle se corrige en reconstruisant sur une image `python:3.12-slim` à jour, ce qui est exactement l'objet de la règle R5 (« image de base minimale maintenue »).
+- Semgrep apporte aussi un point inattendu sur la chaîne d'approvisionnement : sans `cooldown` dans `dependabot.yml`, une version publiée il y a une heure peut être proposée immédiatement, alors que la plupart des paquets piégés sont repérés et retirés en quelques jours.
+- Dans Security › Code scanning, les 6 alertes Semgrep sont listées par fichier et par ligne (récupérées ici via l'API, la page n'étant visible qu'en étant connecté).
+
+**Conséquence** : `main` est désormais « rouge » vis-à-vis des contrôles obligatoires. Plus aucune PR ne peut être fusionnée tant que ces problèmes ne sont pas corrigés, y compris celle de ce rapport : c'est exactement le rôle d'un contrôle bloquant.
+
+### Règles de la PSSI couvertes par la partie B
+
+| Règle | Ce qui est en place |
+|---|---|
+| R3 – pas de vulnérabilité haute ou critique corrigeable | `sca` (pip-audit et Trivy `fs`) et `image` (Trivy) bloquants et obligatoires. **Écart actuel** : `libzstd1` (HIGH) dans l'image de base. |
+| R4 – analyse de sécurité automatisée, moyenne et plus bloquante | Bandit `--severity-level medium` bloquant et obligatoire ; Semgrep en rapport dans Code scanning. **Écart actuel** : 3 anomalies moyennes dans le code. |
+| R5 – image minimale, non root, analysée avant publication | image `python:3.12-slim`, utilisateur 10001 (Jour 2), analyse Trivy à chaque PR. **Limite** : le CD publie encore l'image sur `main` sans attendre le job `image` de `security.yml`. Il faudrait faire dépendre la publication du scan. |
+| R6 – SBOM conservé pour chaque version livrée | SBOM CycloneDX produit à chaque exécution et conservé 90 jours. **Limite** : il est rattaché au run de sécurité, pas à la version publiée. Le générer aussi dans le CD sur les tags et le joindre à la release GitHub répondrait pleinement à la règle. |
+| R10 – journaux et preuves conservés 90 jours | SBOM et rapports archivés 90 jours. La rétention des journaux et artefacts du dépôt est réglée à 90 jours, le maximum autorisé (vérifié via l'API `artifact-and-log-retention`). |
+
 ## Jour 4 – DAST, non-régression, performance du pipeline

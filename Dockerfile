@@ -20,6 +20,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VINCITASKS_DB=/tmp/vincitasks.db
 
+# Correctifs de sécurité Debian publiés depuis la construction de l'image de base
+# (par exemple libzstd1, CVE-2026-124851) : PSSI R3 et R5
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 # Utilisateur applicatif non root (UID/GID 10001), sans shell ni home
 RUN groupadd --gid 10001 vincitasks \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin vincitasks

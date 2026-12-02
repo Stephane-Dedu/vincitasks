@@ -133,6 +133,8 @@ jobs:
       - name: Déployer l'image (par digest)
         env:
           IMAGE: ${{ needs.image.outputs.image }}
+          # Secret de l'environnement production, transmis au conteneur par deploy.sh
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: bash scripts/deploy.sh production "$IMAGE"
 
       - name: Test de fumée

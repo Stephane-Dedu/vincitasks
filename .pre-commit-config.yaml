@@ -1,6 +1,12 @@
-# Lance ruff avant chaque commit, dans la même version que la CI (requirements-dev.txt).
+# Lance ruff et gitleaks avant chaque commit, dans les mêmes versions que la CI.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.7.4
     hooks:
       - id: ruff
+
+  # Bloque tout commit qui contient un secret (même version que la CI)
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.3
+    hooks:
+      - id: gitleaks

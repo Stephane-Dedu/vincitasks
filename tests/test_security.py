@@ -12,3 +12,15 @@ def test_recherche_injection_sql_ne_renvoie_rien(client):
     resp = client.get("/tasks/search", query_string={"q": "' OR '1'='1"})
     assert resp.status_code == 200
     assert resp.get_json() == []
+
+
+def test_import_yaml_refuse_les_objets_python(client):
+    """B506 / avoid-pyyaml-load : un document YAML ne doit pas pouvoir exécuter de code.
+
+    Sur l'ancien code (yaml.load), la commande est réellement exécutée sur le serveur :
+    on utilise donc la commande inoffensive `true`.
+    """
+    document = '!!python/object/apply:os.system ["true"]'
+    resp = client.post("/tasks/import", data=document, content_type="application/x-yaml")
+    assert resp.status_code == 400
+    assert client.get("/tasks").get_json() == []

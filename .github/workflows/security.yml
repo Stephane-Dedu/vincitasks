@@ -25,3 +25,5 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Même version que le hook pre-commit : le poste et la CI rendent le même verdict
+          GITLEAKS_VERSION: "8.24.3"

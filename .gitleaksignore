@@ -1,0 +1,6 @@
+# Secrets du code de départ (app/config.py, commit initial 39c4f30).
+# Retirés du code par la PR #18 et révoqués le 2026-12-02 (procédure : RAPPORT.md,
+# Jour 3, étape 2). Ce sont des valeurs fictives fournies avec le sujet du TP.
+# Seules ces occurrences précises sont ignorées : tout nouveau secret reste détecté.
+39c4f3048965ca2ea0cc0a8ce95acc8c63da97ba:app/config.py:generic-api-key:10
+39c4f3048965ca2ea0cc0a8ce95acc8c63da97ba:app/config.py:aws-access-token:9

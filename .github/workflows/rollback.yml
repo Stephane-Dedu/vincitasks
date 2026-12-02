@@ -60,6 +60,8 @@ jobs:
       - name: Redéployer en production (par digest)
         env:
           IMAGE: ${{ steps.pull.outputs.image }}
+          # Secret de l'environnement production, transmis au conteneur par deploy.sh
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
         run: bash scripts/deploy.sh production "$IMAGE"
 
       - name: Test de fumée

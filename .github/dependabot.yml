@@ -1,5 +1,7 @@
 # Mises à jour hebdomadaires des dépendances (PSSI R3).
 # Les PR suivent le format Conventional Commits du dépôt : « chore(deps): … ».
+# cooldown : une nouvelle version n'est proposée qu'après 7 jours, le temps qu'un
+# éventuel paquet piégé soit repéré. Les mises à jour de sécurité ne sont pas retardées.
 version: 2
 updates:
   # Dépendances Python (requirements.txt et requirements-dev.txt)
@@ -7,6 +9,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore
       include: scope
@@ -16,6 +20,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore
       include: scope
@@ -25,6 +31,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: chore
       include: scope

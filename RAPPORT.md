@@ -469,7 +469,9 @@ La valeur est une chaîne aléatoire de 64 caractères, générée par `openssl 
 
 Je n'ai en revanche **pas** créé de secret pour la clé de stockage (`STORAGE_ACCESS_KEY_ID` et `STORAGE_SECRET_ACCESS_KEY`), et c'est volontaire : l'application ne l'utilise nulle part. `config.py` la déclare, mais aucune ligne de code ne la lit. Distribuer un secret dont personne n'a besoin irait contre le moindre privilège (R7). Si VinciTasks utilisait réellement un stockage AWS, le mieux serait de n'avoir **aucune clé statique** : le pipeline obtiendrait des identifiants temporaires via OIDC (`id-token: write` et un rôle IAM), et l'application tournerait avec un rôle attaché à son hôte. Il n'y aurait alors plus rien à fuiter ni à révoquer. Quant à l'ancienne clé, elle reste dans l'historique et sa révocation est ici simulée : la valeur est fictive (elle ne respecte même pas le format AWS), il n'existe donc aucun compte où la désactiver. Les 9 tests passent toujours, bandit ne remonte plus d'alerte B105 et `gitleaks dir app` ne trouve plus rien. En local, j'ai vérifié que le conteneur reçoit bien la variable quand elle est définie, et que rien n'est transmis sans elle, ce qui est le cas de la recette.
 
-[à compléter : vérification du déploiement en production avec le secret]
+Après la fusion de la PR #18 et mon approbation, le premier déploiement en production avec le secret a réussi. Dans le log, GitHub remplace automatiquement la valeur par `***`. L'image est déployée par digest et le test de fumée confirme la version `sha-96397fa` :
+
+![Déploiement en production avec SECRET_KEY masquée](docs/captures/jour3a-etape3-secret-production.png)
 
 Ma solution a cependant une limite : avec la valeur par défaut `""`, l'application démarre même si le secret manque. En production, il vaudrait mieux qu'elle refuse de démarrer sans `SECRET_KEY` (fail fast). De plus, la recette devrait avoir sa propre clé, différente de celle de la production.
 

@@ -1,0 +1,20 @@
+# Exceptions aux contrôles de vulnérabilités de Trivy (PSSI R8).
+#
+# Chaque exception doit indiquer :
+#   - l'identifiant de la vulnérabilité ;
+#   - la justification : pourquoi on ne peut pas la corriger maintenant, et ce qui limite le risque ;
+#   - qui l'a validée : le RSSI (règle R8) ;
+#   - sa date d'expiration, 30 jours maximum (règle R8).
+# Trivy applique lui-même l'expiration grâce au suffixe « exp:AAAA-MM-JJ » : passé cette
+# date, la ligne est ignorée et la vulnérabilité redevient bloquante.
+#
+# Au 2026-12-02, aucune vulnérabilité HIGH ou CRITICAL sans correctif applicable ne subsiste.
+# L'exception ci-dessous est FICTIVE (identifiant inexistant, elle ne masque rien) et sert
+# uniquement à montrer le format attendu.
+#
+# CVE-0000-00000 (exemple fictif)
+#   Justification : faille d'une bibliothèque système sans version corrigée publiée ; la fonction
+#                   vulnérable n'est pas appelée par VinciTasks et le conteneur tourne sans root.
+#   Validée par   : RSSI de l'ESN, le 2026-12-02 (exemple fictif)
+#   Expire le     : 2027-01-01, soit 30 jours ; à réexaminer avant cette date
+CVE-0000-00000 exp:2027-01-01

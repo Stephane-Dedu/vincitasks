@@ -28,3 +28,26 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Même version que le hook pre-commit : le poste et la CI rendent le même verdict
           GITLEAKS_VERSION: "8.24.3"
+
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    # Conteneur officiel de Semgrep, épinglé par digest (1.187.0)
+    container:
+      image: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+    permissions:
+      contents: read
+      security-events: write # envoi du rapport SARIF dans Security › Code scanning
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Non bloquant : sans --error, semgrep renvoie 0 même s'il trouve des problèmes
+      - name: Analyse Semgrep (Python + OWASP Top 10)
+        run: semgrep scan --config p/python --config p/owasp-top-ten --sarif --output semgrep.sarif
+      - name: Envoyer le rapport dans Code scanning
+        if: success() || failure()
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep

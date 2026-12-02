@@ -7,7 +7,11 @@ l'ancien code et passe une fois la faille corrigée.
 import ast
 from pathlib import Path
 
-WSGI = Path(__file__).resolve().parent.parent / "wsgi.py"
+import yaml
+
+RACINE = Path(__file__).resolve().parent.parent
+WSGI = RACINE / "wsgi.py"
+DEPENDABOT = RACINE / ".github" / "dependabot.yml"
 
 
 def test_recherche_injection_sql_ne_renvoie_rien(client):
@@ -46,3 +50,12 @@ def test_serveur_de_dev_sans_debug_ni_ecoute_sur_toutes_les_interfaces():
         debug = options.get("debug")
         assert not (isinstance(debug, ast.Constant) and debug.value is True), "debug=True"
         assert not (isinstance(hote, ast.Constant) and hote.value == "0.0.0.0"), "host=0.0.0.0"
+
+
+def test_dependabot_attend_avant_de_proposer_une_nouvelle_version():
+    """Semgrep dependabot-missing-cooldown : une version publiée il y a une heure ne doit
+    pas être proposée tout de suite (les paquets piégés sont souvent retirés en quelques jours)."""
+    config = yaml.safe_load(DEPENDABOT.read_text())
+    for maj in config["updates"]:
+        delai = maj.get("cooldown", {}).get("default-days", 0)
+        assert delai >= 7, f"{maj['package-ecosystem']} : cooldown de {delai} jour(s)"

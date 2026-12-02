@@ -601,7 +601,9 @@ Ce que j'en retiens :
 - Semgrep apporte aussi un point inattendu sur la chaîne d'approvisionnement : sans `cooldown` dans `dependabot.yml`, une version publiée il y a une heure peut être proposée immédiatement, alors que la plupart des paquets piégés sont repérés et retirés en quelques jours.
 - Dans Security › Code scanning, les 6 alertes Semgrep sont listées par fichier et par ligne (récupérées ici via l'API, la page n'étant visible qu'en étant connecté).
 
-**Conséquence** : `main` est désormais « rouge » vis-à-vis des contrôles obligatoires. Plus aucune PR ne peut être fusionnée tant que ces problèmes ne sont pas corrigés, y compris celle de ce rapport : c'est exactement le rôle d'un contrôle bloquant.
+**Conséquence** : `main` est désormais « rouge » vis-à-vis des contrôles obligatoires. Plus aucune PR ne peut être fusionnée tant que ces problèmes ne sont pas corrigés, y compris celle de ce rapport ([#38](https://github.com/Stephane-Dedu/vincitasks/pull/38)), refusée avec « 3 of 7 required status checks are failing ». C'est exactement le rôle d'un contrôle bloquant.
+
+![La PR du rapport bloquée par les contrôles obligatoires](docs/captures/jour3b-etape8-pr-bloquee.png)
 
 ### Règles de la PSSI couvertes par la partie B
 

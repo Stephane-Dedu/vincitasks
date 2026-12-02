@@ -52,3 +52,12 @@ def test_priority_valid(client):
     assert resp.status_code == 201
     task_id = resp.get_json()["id"]
     assert client.get(f"/tasks/{task_id}").get_json()["priority"] == "haute"
+
+
+def test_import_yaml_liste_de_titres(client):
+    document = "- Écrire le Dockerfile\n- Publier l'image\n"
+    resp = client.post("/tasks/import", data=document, content_type="application/x-yaml")
+    assert resp.status_code == 201
+    assert resp.get_json() == {"imported": 2}
+    titles = [t["title"] for t in client.get("/tasks").get_json()]
+    assert titles == ["Écrire le Dockerfile", "Publier l'image"]

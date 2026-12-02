@@ -615,4 +615,66 @@ Ce que j'en retiens :
 | R6 – SBOM conservé pour chaque version livrée | SBOM CycloneDX produit à chaque exécution et conservé 90 jours. **Limite** : il est rattaché au run de sécurité, pas à la version publiée. Le générer aussi dans le CD sur les tags et le joindre à la release GitHub répondrait pleinement à la règle. |
 | R10 – journaux et preuves conservés 90 jours | SBOM et rapports archivés 90 jours. La rétention des journaux et artefacts du dépôt est réglée à 90 jours, le maximum autorisé (vérifié via l'API `artifact-and-log-retention`). |
 
+### Partie C – Remédiation, non-régression et conformité
+
+Toutes les corrections sont dans une seule PR ([#39](https://github.com/Stephane-Dedu/vincitasks/pull/39), branche `fix/securite`). Avec 7 checks obligatoires, une PR qui n'aurait corrigé que le code serait restée bloquée par `sca` et `image`, et inversement. J'ai donc tout regroupé, mais en commits séparés : un par faille et par étape.
+
+**Étape 9 – corriger le code, le test d'abord**
+
+Pour chaque faille, j'ai d'abord écrit un test dans `tests/test_security.py`, constaté qu'il échouait sur l'ancien code et commité ce test seul. Ensuite seulement, j'ai écrit la correction. L'historique de la branche garde cette trace : chaque commit `test:` en échec est suivi du commit `fix:` qui le fait passer.
+
+| Faille (outils) | Test de non-régression | Échec sur l'ancien code | Correction |
+|---|---|---|---|
+| Injection SQL dans la recherche (Bandit B608, Semgrep `tainted-sql-string`) | `?q=' OR '1'='1` ne doit renvoyer aucune tâche | les 2 tâches sont renvoyées, dont la « Tâche confidentielle » | requête paramétrée : `LIKE ?` avec `f"%{q}%"` en paramètre |
+| Import YAML non sûr (Bandit B506, Semgrep `avoid-pyyaml-load`) | un document `!!python/object/apply:os.system ["true"]` doit être refusé (400) | `201` : la commande est **exécutée** sur le serveur, puis le document est accepté | `yaml.safe_load`, puis 400 si le document est invalide ou n'est pas une liste |
+| Serveur de développement (Bandit B104, Semgrep `avoid_app_run_with_bad_host`) | `app.run()` dans `wsgi.py` sans `debug=True` ni `host="0.0.0.0"` (analyse de l'AST) | `AssertionError: debug=True` | `app.run(host="127.0.0.1", port=8000)`, sans débogueur |
+| Dependabot sans délai (Semgrep `dependabot-missing-cooldown`) | chaque écosystème a un `cooldown` d'au moins 7 jours | `pip : cooldown de 0 jour(s)` | `cooldown: default-days: 7` (les mises à jour de sécurité ne sont pas retardées) |
+
+![Les tests échouent sur l'ancien code, puis passent après correction](docs/captures/jour3c-etape9-tdd.png)
+
+Le test du serveur de développement ne peut pas passer par une requête HTTP : il lit le code de `wsgi.py` et inspecte les arguments de `app.run()`. J'ai aussi ajouté un test fonctionnel de l'import YAML (une liste de titres est bien importée), pour vérifier que la correction de sécurité ne casse pas la fonctionnalité. Au total, 14 tests passent. Enfin, j'ai vérifié les corrections sur la vraie image : l'injection renvoie `[]` et le document YAML malveillant reçoit un `400`.
+
+**Étape 10 – mettre à jour les dépendances**
+
+`requirements.txt` passe à Flask 3.1.3, Werkzeug 3.1.9, Jinja2 3.1.6, PyYAML 6.0.4 et requests 2.34.2. Ce sont les versions proposées par Dependabot, plus Flask, que pip-audit signalait mais que Dependabot n'avait pas encore proposé à cause de sa limite de 5 PR. Je n'ai pas changé gunicorn 22.0.0 : aucun outil ne le signalait, et j'ai vérifié qu'il n'a aucune vulnérabilité connue dans la base OSV. Les tests passent et **pip-audit ne remonte plus rien**. J'en ai profité pour auditer aussi `requirements-dev.txt` : pytest 8.3.3 avait une vulnérabilité, je l'ai passé en 9.2.0, même s'il n'est pas livré dans l'image. Après la fusion, Dependabot a fermé de lui-même ses PR #31 à #34, devenues inutiles.
+
+![Dépendances mises à jour et pip-audit sans résultat](docs/captures/jour3c-etape10-dependances.png)
+
+Restait la vulnérabilité HIGH de l'image. J'ai d'abord vérifié la dernière `python:3.12-slim` officielle, construite le 24/11 : elle contient toujours `libzstd1` vulnérable, alors que le correctif est publié chez Debian (`1.5.7+dfsg-1+deb13u1`). Attendre une nouvelle image officielle aurait laissé la faille ouverte. J'ai donc ajouté un `apt-get upgrade` dans l'image finale. Le compromis : la construction est un peu moins reproductible (les paquets installés dépendent du jour du build), mais les correctifs de sécurité arrivent sans attendre l'image officielle.
+
+![Image corrigée : plus de vulnérabilité HIGH ou CRITICAL](docs/captures/jour3c-image-corrigee.png)
+
+Résultat : la PR #39 passe **les 7 checks obligatoires**. Après sa fusion, `security.yml` est entièrement vert sur `main`, et GitHub a fermé de lui-même les **6 alertes de Code scanning**, qui passent en `fixed`. Le rapport de la partie B (PR #38), bloqué jusque-là, est redevenu fusionnable.
+
+![PR des corrections : tous les checks passent](docs/captures/jour3c-pr-verte.png)
+
+![Workflow Sécurité vert sur main](docs/captures/jour3c-main-run.png)
+
+![main au vert et alertes Code scanning fermées](docs/captures/jour3c-main-vert.png)
+
+**Étape 11 – documenter une exception**
+
+Aucune vulnérabilité sans correctif applicable ne subsiste. Le `.trivyignore` contient donc une exception **fictive**, avec un identifiant inexistant (`CVE-0000-00000`) qui ne masque rien. Elle montre le format attendu : l'identifiant, la justification (pourquoi on ne corrige pas tout de suite et ce qui limite le risque), la validation par le RSSI et la date d'expiration, à 30 jours au plus (R8).
+
+J'utilise le suffixe `exp:2027-01-01` de Trivy : passé cette date, l'exception ne s'applique plus et la vulnérabilité redevient bloquante, sans que personne ait à y penser. Je l'ai démontré sur l'image de base vulnérable. Sans exception, la CVE bloque ; avec une exception valide, elle est ignorée ; avec une exception expirée (`exp:2026-11-01`), elle **bloque de nouveau**.
+
+![Une exception expirée redevient bloquante](docs/captures/jour3c-etape11-expiration.png)
+
+**Étape 12 – matrice de conformité PSSI**
+
+| Règle | Contrôle automatisé | Où dans le pipeline | Preuve produite | Limite ou risque résiduel |
+|---|---|---|---|---|
+| **R1** – aucun secret dans le code ni l'historique, révocation sous 24 h | gitleaks (8.24.3) sur les commits de chaque PR et sur tout l'historique (lundi et à la demande) ; hook pre-commit gitleaks ; secret scanning et push protection GitHub | `security.yml` › `secrets` (check obligatoire) ; `.pre-commit-config.yaml` ; paramètres du dépôt | logs du job (`no leaks found`), rapport SARIF archivé 90 jours, `.gitleaksignore` daté | les secrets révoqués restent dans l'historique (choix argumenté, qui demande une dérogation R8) ; sur `main`, gitleaks-action n'analyse aucun commit (fusions) ; faux négatifs (`SECRET_KEY` lisible, valeurs trop régulières) ; hook contournable (`--no-verify`) ; la révocation sous 24 h reste un processus humain |
+| **R2** – revue par une personne distincte et approbation tracée avant déploiement | PR obligatoire, signée et vérifiée par la CI ; approbation obligatoire de l'environnement `production` | ruleset de `main` ; environnement `production` | historique des PR ; journal des approbations de déploiement (`approvals` de chaque run) | **partiellement couverte** : seul sur le dépôt, aucune approbation de PR n'est exigée et j'approuve moi-même la production (« Prevent self-review » désactivé). L'outil ne garantit donc pas une personne distincte. **Proposition** : en équipe, 1 approbation, revue des Code Owners et « Prevent self-review » activé en production ; d'ici là, dérogation R8 |
+| **R3** – pas de vulnérabilité haute ou critique corrigeable en production | Trivy `fs` et image (HIGH, CRITICAL, corrigeables), pip-audit (toutes sévérités), Dependabot hebdomadaire | `security.yml` › `sca` et `image` (checks obligatoires) ; `dependabot.yml` | logs Trivy et pip-audit ; PR Dependabot | le CD reconstruit et publie sa propre image, qui n'est pas rescannée ; une CVE publiée après la livraison n'est vue qu'au prochain run, et le scan du lundi porte sur `main`, pas sur l'image en production ; alertes Dependabot désactivées. **Proposition** : scanner l'image publiée, par digest, dans le CD avant tout déploiement, et rescanner chaque semaine l'image en production |
+| **R4** – analyse de sécurité à chaque modification, moyenne et plus bloquante | Bandit `--severity-level medium` (bloquant) ; Semgrep `p/python` et `p/owasp-top-ten` (rapport SARIF) | `security.yml` › `bandit` (obligatoire) et `sast` | logs Bandit ; alertes Code scanning (6 ouvertes en partie B, 6 `fixed` après correction) | Semgrep n'est pas bloquant : une anomalie qu'il serait seul à voir passerait. Aucun des outils n'a vu le `debug=True` (couvert depuis par un test). **Proposition** : Semgrep bloquant sur la sévérité ERROR, et une règle personnalisée qui interdit `debug=True` |
+| **R5** – image minimale maintenue, non root, analysée avant publication | `python:3.12-slim` et `apt-get upgrade`, `USER 10001` ; Trivy sur l'image construite | `Dockerfile` ; `security.yml` › `image` (obligatoire) ; Dependabot `docker` | logs Trivy de l'image ; `id` dans le conteneur (Jour 2) | l'analyse « avant publication » n'a lieu que sur la PR : `cd.yml` reconstruit puis publie sans rescanner ; `apt-get upgrade` rend le build moins reproductible. **Proposition** : construire, scanner puis pousser dans le même job du CD |
+| **R6** – SBOM produit et conservé pour chaque version livrée | SBOM CycloneDX (Trivy) de l'image | `security.yml` › `image` | artefact `sbom-cyclonedx`, conservé 90 jours (104 composants sur l'image analysée en partie B) | le SBOM est rattaché au run de sécurité, pas à la version livrée, et disparaît après 90 jours alors qu'une version vit souvent plus longtemps. **Proposition** : le générer dans le CD sur les tags et le joindre à la release GitHub, avec une attestation signée |
+| **R7** – moindre privilège ; secrets dans un coffre | `permissions: {}` et droits par job, `persist-credentials: false`, actions épinglées par SHA, `GITHUB_TOKEN` éphémère ; `SECRET_KEY` dans les secrets de l'environnement `production` | les 4 workflows ; environnement `production` | fichiers de workflow versionnés, revus en PR ; `actionlint` | rien n'empêche un futur workflow de réintroduire des droits trop larges ; les secrets d'environnement GitHub forment un coffre minimal (pas de rotation automatique) ; un seul compte administrateur. **Proposition** : un linter de sécurité des workflows en CI (`zizmor`, `actionlint`), et OIDC plutôt que des secrets statiques |
+| **R8** – dérogation justifiée, validée par le RSSI, 30 jours maximum | expiration des exceptions appliquée par Trivy (`exp:`) | `.trivyignore` (lu par `sca` et `image`) ; `.gitleaksignore` | fichiers d'exception versionnés et datés ; démonstration de l'expiration | **partiellement couverte** : la validation par le RSSI n'est qu'un commentaire, que rien ne vérifie ; `.gitleaksignore` et `pip-audit --ignore-vuln` n'ont pas d'expiration. **Proposition** : rendre le RSSI Code Owner de ces fichiers (revue obligatoire), et un check qui refuse toute exception sans date ou de plus de 30 jours |
+| **R9** – tests de sécurité dynamiques (DAST) sur la recette avant la production | aucun | — | — | **non couverte**. **Proposition** : un job DAST (OWASP ZAP baseline ou API scan) dans `cd.yml` après `deploy-recette`, bloquant pour `deploy-production`, qui en dépendrait (`needs`) |
+| **R10** – journaux et preuves conservés au moins 90 jours | rétention des journaux et artefacts réglée à 90 jours ; `retention-days: 90` sur le SBOM | paramètres du dépôt ; `security.yml` | API `artifact-and-log-retention` : 90 jours | 90 jours est à la fois le minimum exigé et le maximum de GitHub pour un dépôt public : tout disparaît au 91e jour, sans marge. **Proposition** : exporter rapports, SBOM et journaux vers un stockage d'archivage non modifiable (par exemple un bucket avec verrouillage des objets) |
+
+En conclusion, le pipeline applique et prouve automatiquement R1, R3, R4, R5, R6, R7 et R10. R2 et R8 reposent encore en partie sur l'humain, et R9 n'est pas couverte. Le point le plus important à corriger : **l'image livrée n'est pas exactement celle qui a été analysée**, car le CD reconstruit la sienne. Faire publier par le CD l'image scannée, par digest, fermerait à la fois l'écart R3 et l'écart R5.
+
 ## Jour 4 – DAST, non-régression, performance du pipeline

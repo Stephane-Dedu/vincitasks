@@ -17,6 +17,12 @@ on:
 
 permissions: {}
 
+# Sur une PR, un nouveau commit annule l'analyse devenue obsolète ; sur main et pour
+# les analyses planifiées ou manuelles, tout va au bout
+concurrency:
+  group: securite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   secrets:
     name: Secrets (gitleaks)

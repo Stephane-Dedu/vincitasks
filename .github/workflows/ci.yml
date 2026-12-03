@@ -14,9 +14,11 @@ on:
 # Aucun droit par défaut : chaque job déclare uniquement ce dont il a besoin.
 permissions: {}
 
+# Sur une PR, un nouveau commit annule l'exécution devenue obsolète ; sur main,
+# chaque commit garde son résultat (pas d'annulation)
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:

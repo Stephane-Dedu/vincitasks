@@ -9,6 +9,12 @@ on:
 
 permissions: {}
 
+# Le scan construit toujours la dernière version de main : un scan en cours devient
+# obsolète dès qu'un nouveau commence
+concurrency:
+  group: dast
+  cancel-in-progress: true
+
 jobs:
   zap:
     name: DAST (OWASP ZAP)

@@ -1,4 +1,4 @@
-# Lance ruff et gitleaks avant chaque commit, dans les mêmes versions que la CI.
+# Lance ruff, gitleaks et semgrep (workflows) avant chaque commit, dans les mêmes versions que la CI.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.7.4
@@ -10,3 +10,13 @@ repos:
     rev: v8.24.3
     hooks:
       - id: gitleaks
+
+  # Sécurité des workflows GitHub Actions, vérifiée avant le commit et pas seulement en CI
+  # (contrôle ajouté après l'analyse de cause de la PR #42 : voir RAPPORT.md, Jour 4)
+  - repo: https://github.com/semgrep/semgrep
+    rev: v1.187.0
+    hooks:
+      - id: semgrep
+        name: semgrep (sécurité des workflows)
+        args: ["scan", "--config", "p/github-actions", "--error", "--quiet", "--disable-version-check"]
+        files: ^\.github/workflows/.*\.ya?ml$

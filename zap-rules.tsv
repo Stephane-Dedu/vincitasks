@@ -3,3 +3,4 @@
 10049	IGNORE	(Contenu stockable ou non stockable : informatif, pas une vulnérabilité ; on impose Cache-Control: no-store par ailleurs)
 10063	WARN	(Permissions-Policy absente : l'API ne sert aucune page qui utilise caméra, micro ou géolocalisation ; à revoir si un front est servi)
 90004	WARN	(Cross-Origin-Resource-Policy : en-tête ajouté (same-origin), gardé en WARN car un futur client d'un autre domaine imposerait de changer la politique)
+10055	FAIL	(CSP incomplète : form-action et base-uri ne se rabattent pas sur default-src ; risque Medium, donc bloquant – PSSI R4)

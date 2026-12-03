@@ -114,9 +114,18 @@ jobs:
           VERSION: ${{ needs.image.outputs.version }}
         run: bash scripts/smoke-test.sh "$VERSION"
 
+  # PSSI R9 : test de sécurité dynamique de la recette avant toute mise en production.
+  # Un DAST en échec bloque la production.
+  dast:
+    name: DAST avant production
+    needs: deploy-recette
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dast.yml
+
   deploy-production:
     name: Déploiement production
-    needs: [image, deploy-recette]
+    needs: [image, deploy-recette, dast]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # L'environnement production exige une approbation avant de lancer ce job

@@ -18,10 +18,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # Pas de « ref: » vers le commit du run déclencheur : avec workflow_run, on ne
+        # construit que du code déjà fusionné sur main (Semgrep workflow-run-target-code-checkout)
         with:
           persist-credentials: false
-          # Le commit que le CD vient de déployer (CD déclenché uniquement par main ou un tag)
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       # Recette simulée sur le runner, comme au Jour 2
       - name: Construire et démarrer l'application

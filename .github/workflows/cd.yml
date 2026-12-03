@@ -17,6 +17,7 @@ jobs:
   image:
     name: Image Docker
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -83,6 +84,7 @@ jobs:
     name: Déploiement recette
     needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: recette
     permissions:
       contents: read # checkout des scripts de déploiement
@@ -116,6 +118,7 @@ jobs:
     name: Déploiement production
     needs: [image, deploy-recette]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # L'environnement production exige une approbation avant de lancer ce job
     environment: production
     permissions:
@@ -173,6 +176,7 @@ jobs:
     # Uniquement sur un tag de version, une fois la production déployée et vérifiée
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write # création de la release
     steps:

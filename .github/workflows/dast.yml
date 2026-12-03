@@ -6,13 +6,16 @@ on:
     workflows: [CD]
     types: [completed]
   workflow_dispatch:
+  # Appelé aussi par le CD, entre la recette et la production (PSSI R9)
+  workflow_call:
 
 permissions: {}
 
 jobs:
   zap:
     name: DAST (OWASP ZAP)
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Lancement manuel ou appel par le CD : toujours ; après un CD : seulement s'il a réussi
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     # Au niveau du job (et non du workflow) : un run ignoré par le « if » ne prend pas
     # la place d'un scan en cours. Les scans se suivent sans s'annuler.
     concurrency:

@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
+    # Un changement de documentation seule ne relance rien sur main (pas de build,
+    # pas de déploiement). Les filtres de chemins ne s'appliquent pas aux tags.
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
 
 # Aucun droit par défaut : chaque job déclare uniquement ce dont il a besoin.
 permissions: {}

@@ -5,6 +5,11 @@ on:
     branches: [main]
   push:
     branches: [main]
+    # Un changement de documentation seule ne relance rien sur main (pas de build,
+    # pas de déploiement). Pas de filtre sur les PR : les checks obligatoires doivent tourner.
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   # Analyse complète de l'historique, à la demande et chaque lundi
   workflow_dispatch:
   schedule:

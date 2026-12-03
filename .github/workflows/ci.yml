@@ -3,6 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    # Un changement de documentation seule ne relance rien sur main (pas de build,
+    # pas de déploiement). Pas de filtre sur les PR : les checks obligatoires doivent tourner.
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   pull_request:
     branches: [main]
 

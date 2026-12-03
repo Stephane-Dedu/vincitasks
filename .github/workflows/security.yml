@@ -5,6 +5,11 @@ on:
     branches: [main]
   push:
     branches: [main]
+    # Un changement de documentation seule ne relance rien sur main (pas de build,
+    # pas de déploiement). Pas de filtre sur les PR : les checks obligatoires doivent tourner.
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
   # Analyse complète de l'historique, à la demande et chaque lundi
   workflow_dispatch:
   schedule:
@@ -12,10 +17,17 @@ on:
 
 permissions: {}
 
+# Sur une PR, un nouveau commit annule l'analyse devenue obsolète ; sur main et pour
+# les analyses planifiées ou manuelles, tout va au bout
+concurrency:
+  group: securite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   secrets:
     name: Secrets (gitleaks)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -32,6 +44,7 @@ jobs:
   sast:
     name: SAST (Semgrep)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Conteneur officiel de Semgrep, épinglé par digest (1.187.0)
     container:
       image: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
@@ -55,6 +68,7 @@ jobs:
   bandit:
     name: SAST (Bandit)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -72,6 +86,7 @@ jobs:
   sca:
     name: SCA (pip-audit, Trivy)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -99,6 +114,7 @@ jobs:
   image:
     name: Image (Trivy, SBOM)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:

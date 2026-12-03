@@ -1,0 +1,56 @@
+name: DAST
+
+on:
+  # Après chaque exécution du CD ; le scan ne tourne que si le CD a réussi
+  workflow_run:
+    workflows: [CD]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  zap:
+    name: DAST (OWASP ZAP)
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # Le commit que le CD vient de déployer (CD déclenché uniquement par main ou un tag)
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      # Recette simulée sur le runner, comme au Jour 2
+      - name: Construire et démarrer l'application
+        run: |
+          docker build -t vincitasks:dast .
+          bash scripts/deploy.sh recette vincitasks:dast
+          bash scripts/smoke-test.sh dev
+
+      - name: Créer une tâche de test
+        run: >-
+          curl -fsS -X POST http://localhost:8000/tasks
+          -H "Content-Type: application/json"
+          -d '{"title": "Tâche de test DAST"}'
+
+      # -I : seules les règles en FAIL font échouer le job (les WARN restent dans le rapport)
+      - name: Scan baseline OWASP ZAP
+        run: |
+          chmod a+w "$PWD"
+          docker run --rm --network host -v "$PWD:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://localhost:8000/tasks -c zap-rules.tsv \
+            -r zap-rapport.html -J zap-rapport.json -I
+
+      - name: Archiver le rapport ZAP
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rapport-zap
+          path: |
+            zap-rapport.html
+            zap-rapport.json
+          retention-days: 90
